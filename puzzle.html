@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Local Jigsaw Puzzle</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: system-ui, sans-serif;
+      background: #14161a;
+      color: #f1f3f5;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+    }
+    input[type="url"], select, button, label.file-btn {
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid #2e3440;
+      background: #1e222a;
+      color: #f1f3f5;
+      font-size: 14px;
+    }
+    input[type="url"] { width: 260px; }
+    button, label.file-btn { cursor: pointer; }
+    input[type="file"] { display: none; }
+    #status { font-size: 14px; color: #a9b4c2; }
+    #stage {
+      width: min(94vw, 900px);
+      height: 560px;
+      background: #1b1f26;
+      border: 1px solid #2e3440;
+      border-radius: 12px;
+      overflow: hidden;
+      touch-action: none;
+    }
+    svg { width: 100%; height: 100%; display: block; }
+    .piece { cursor: grab; }
+  </style>
+</head>
+<body>
+  <div class="controls">
+    <input id="imgUrl" type="url" placeholder="Paste direct image URL..." />
+    <label class="file-btn">Choose Local File<input id="fileInput" type="file" accept="image/*" /></label>
+    <select id="gridSize">
+      <option value="3" selected>3 × 3</option>
+      <option value="4">4 × 4</option>
+      <option value="5">5 × 5</option>
+    </select>
+    <button id="loadBtn">Start / Shuffle</button>
+    <button id="guideBtn">Toggle Guide</button>
+  </div>
+  <div id="status">Paste an image URL or pick a local image.</div>
+  <div id="stage"><svg id="board" viewBox="0 0 900 560"></svg></div>
+  <script>
+    const board = document.getElementById("board");
+    const NS = board.namespaceURI;
+    const imgUrlInput = document.getElementById("imgUrl");
+    const fileInput = document.getElementById("fileInput");
+    const gridSelect = document.getElementById("gridSize");
+    const statusEl = document.getElementById("status");
+    let currentSrc = "", showGuide = true, guideEl = null;
+    let groups = [], pieces = [], drag = null;
+
+    function el(tag, attrs, parent) {
+      const node = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      if (parent) parent.appendChild(node);
+      return node;
+    }
+
+    function edge(x1, y1, x2, y2, dir) {
+      if (!dir) return `L ${x2} ${y2}`;
+      const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+      const nx = (-dy / len) * dir, ny = (dx / len) * dir, t = len * 0.2;
+      const p = (a, b) => `${(x1 + dx * a + nx * b).toFixed(1)} ${(y1 + dy * a + ny * b).toFixed(1)}`;
+      return `L ${p(0.35, 0)} C ${p(0.35, t * 0.2)} ${p(0.28, t)} ${p(0.5, t)} C ${p(0.72, t)} ${p(0.65, t * 0.2)} ${p(0.65, 0)} L ${x2} ${y2}`;
+    }
+
+    function build(src) {
+      statusEl.textContent = "Loading image...";
+      const img = new Image();
+      img.onload = () => {
+        board.innerHTML = "";
+        groups = [];
+        pieces = [];
+        const n = Number(gridSelect.value);
+        const s = Math.min(540 / img.naturalWidth, 380 / img.naturalHeight);
+        const pw = Math.round(img.naturalWidth * s), ph = Math.round(img.naturalHeight * s);
+        const ox = Math.round((900 - pw) / 2), oy = Math.round((560 - ph) / 2);
+        const cw = pw / n, ch = ph / n;
+        const defs = el("defs", {}, board);
+        el("rect", { x: ox, y: oy, width: pw, height: ph, fill: "none", stroke: "#3b4252", "stroke-dasharray": "6 6", "stroke-width": 2 }, board);
+        guideEl = el("image", { href: src, x: ox, y: oy, width: pw, height: ph, opacity: showGuide ? "0.18" : "0", preserveAspectRatio: "none" }, board);
+        const hT = Array.from({ length: n - 1 }, () => Array.from({ length: n }, () => (Math.random() < 0.5 ? 1 : -1)));
+        const vT = Array.from({ length: n }, () => Array.from({ length: n - 1 }, () => (Math.random() < 0.5 ? 1 : -1)));
+        for (let r = 0; r < n; r++) {
+          for (let c = 0; c < n; c++) {
+            const x = ox + c * cw, y = oy + r * ch;
+            const d = [
+              `M ${x} ${y}`,
+              edge(x, y, x + cw, y, r === 0 ? 0 : -hT[r - 1][c]),
+              edge(x + cw, y, x + cw, y + ch, c === n - 1 ? 0 : vT[r][c]),
+              edge(x + cw, y + ch, x, y + ch, r === n - 1 ? 0 : hT[r][c]),
+              edge(x, y + ch, x, y, c === 0 ? 0 : -vT[r][c - 1]),
+              "Z"
+            ].join(" ");
+            const id = `c-${r}-${c}`;
+            el("path", { d }, el("clipPath", { id }, defs));
+            const g = el("g", { class: "piece" }, board);
+            el("image", { href: src, x: ox, y: oy, width: pw, height: ph, "clip-path": `url(#${id})`, preserveAspectRatio: "none" }, g);
+            el("path", { d, fill: "none", stroke: "rgba(255,255,255,0.45)", "stroke-width": 1.2 }, g);
+            const piece = {
+              r, c, el: g,
+              dx: Math.round(Math.random() * (900 - cw - 60) + 30 - x),
+              dy: Math.round(Math.random() * (560 - ch - 60) + 30 - y),
+              group: null
+            };
+            piece.group = [piece];
+            pieces.push(piece);
+            groups.push(piece.group);
+            g.setAttribute("transform", `translate(${piece.dx}, ${piece.dy})`);
+            g.addEventListener("pointerdown", (e) => down(e, piece));
+          }
+        }
+        statusEl.textContent = "Drag matching pieces near each other to snap them together.";
+      };
+      img.onerror = () => {
+        statusEl.textContent = "Could not load that URL. Try a direct image link or Choose Local File.";
+      };
+      img.src = src;
+    }
+
+    function pt(e) {
+      const r = board.getBoundingClientRect();
+      return { x: ((e.clientX - r.left) / r.width) * 900, y: ((e.clientY - r.top) / r.height) * 560 };
+    }
+
+    function down(e, piece) {
+      e.preventDefault();
+      const p0 = pt(e);
+      piece.group.forEach((p) => board.appendChild(p.el));
+      drag = { group: piece.group, x: p0.x, y: p0.y, orig: piece.group.map((p) => ({ p, dx: p.dx, dy: p.dy })) };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    }
+
+    function move(e) {
+      if (!drag) return;
+      const p1 = pt(e);
+      for (const o of drag.orig) {
+        o.p.dx = o.dx + (p1.x - drag.x);
+        o.p.dy = o.dy + (p1.y - drag.y);
+        o.p.el.setAttribute("transform", `translate(${o.p.dx}, ${o.p.dy})`);
+      }
+    }
+
+    function up() {
+      if (!drag) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      let grp = drag.group;
+      drag = null;
+      if (Math.hypot(grp[0].dx, grp[0].dy) < 18) {
+        grp.forEach((p) => { p.dx = 0; p.dy = 0; p.el.setAttribute("transform", "translate(0, 0)"); });
+      }
+      let merged = true;
+      while (merged) {
+        merged = false;
+        for (const a of grp) {
+          for (const b of pieces) {
+            if (b.group === grp || Math.abs(a.r - b.r) + Math.abs(a.c - b.c) !== 1) continue;
+            if (Math.hypot(a.dx - b.dx, a.dy - b.dy) < 18) {
+              const sx = b.dx - a.dx, sy = b.dy - a.dy;
+              const target = b.group;
+              grp.forEach((p) => {
+                p.dx += sx;
+                p.dy += sy;
+                p.el.setAttribute("transform", `translate(${p.dx}, ${p.dy})`);
+                p.group = target;
+                target.push(p);
+              });
+              groups = groups.filter((g) => g !== grp);
+              grp = target;
+              merged = true;
+              break;
+            }
+          }
+          if (merged) break;
+        }
+      }
+      if (groups.length === 1) statusEl.textContent = "Solved!";
+    }
+
+    document.getElementById("loadBtn").addEventListener("click", () => {
+      const typed = imgUrlInput.value.trim();
+      if (typed) currentSrc = typed;
+      if (currentSrc) build(currentSrc);
+    });
+
+    fileInput.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files.item(0);
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        currentSrc = reader.result;
+        build(currentSrc);
+      };
+      reader.readAsDataURL(file);
+    });
+
+    document.getElementById("guideBtn").addEventListener("click", () => {
+      showGuide = !showGuide;
+      if (guideEl) guideEl.setAttribute("opacity", showGuide ? "0.18" : "0");
+    });
+  </script>
+</body>
+</html>
